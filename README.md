@@ -22,7 +22,7 @@ On first launch it asks to set up usage data, then macOS asks for Accessibility 
 - Icon: `icon.swift` draws it; delete `AppIcon.icns` and rebuild to regenerate
 - Debug: `open --env CLAUDEBAR_DEBUG=1 --stdout /tmp/cb.log ~/Applications/ClaudeBar.app` prints what it detects every 0.5 s
 
-Permissions (one-time): **Accessibility** (sends keys) and **Automation → Terminal** (reads and switches tabs). The app is ad-hoc signed, so after every rebuild macOS asks for Accessibility again: remove the old ClaudeBar entry and turn on the new one.
+Permissions (one-time): **Accessibility** (sends keys) and **Automation → Terminal** (reads and switches tabs). `build.sh` signs the app with a local certificate (`ClaudeBar Local Signing`, created once in your login keychain), so these permissions survive rebuilds. If you're upgrading from an older ad-hoc build and get repeated prompts, clear the stale entries once with `tccutil reset Accessibility local.claudebar && tccutil reset AppleEvents local.claudebar`, then allow again.
 
 ## What it shows
 

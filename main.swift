@@ -75,7 +75,11 @@ func typeText(_ s: String) {
         }
     }
 }
+// Ask at most once per launch; after that a tap without permission just beeps
+var askedAccessibility = false
 func askAccessibility() {
+    guard !askedAccessibility else { NSSound.beep(); return }
+    askedAccessibility = true
     let k = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
     _ = AXIsProcessTrustedWithOptions([k: true] as CFDictionary)
 }

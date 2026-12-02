@@ -23,13 +23,39 @@ if [ ! -f AppIcon.icns ]; then
   iconutil -c icns "$T/AppIcon.iconset" -o AppIcon.icns; rm -rf "$T"
 fi
 
+# Sign with a stable local certificate, not ad-hoc. Ad-hoc signatures change on every
+# build, so macOS forgets the Accessibility/Automation permissions after each rebuild.
+IDENTITY="ClaudeBar Local Signing"
+ensure_identity() {
+  security find-certificate -c "$IDENTITY" >/dev/null 2>&1 && return
+  echo "one-time: creating code-signing certificate '$IDENTITY' in your login keychain"
+  local t; t=$(mktemp -d)
+  cat > "$t/c.cnf" <<EOF
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = $IDENTITY
+[ext]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+EOF
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -config "$t/c.cnf" -keyout "$t/k.pem" -out "$t/c.pem" 2>/dev/null
+  openssl pkcs12 -export -inkey "$t/k.pem" -in "$t/c.pem" -out "$t/c.p12" -passout pass:claudebar
+  security import "$t/c.p12" -k "$HOME/Library/Keychains/login.keychain-db" -P claudebar -T /usr/bin/codesign >/dev/null
+  rm -rf "$t"
+}
+
 bundle() {   # $1 = .app path, $2.. = binaries to merge
   local app="$1"; shift
   rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   lipo -create "$@" -output "$app/Contents/MacOS/ClaudeBar"
   cp Info.plist "$app/Contents/Info.plist"
   cp AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
-  codesign -s - --force "$app" >/dev/null 2>&1
+  ensure_identity
+  codesign -s "$IDENTITY" --force "$app"
 }
 
 if [ "${1:-}" = dist ]; then
