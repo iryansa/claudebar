@@ -1,59 +1,107 @@
+<p align="center"><img src="docs/icon.png" width="128" alt="ClaudeBar icon"></p>
+
 # ClaudeBar
 
-Touch Bar for Claude Code sessions in Terminal.app. It shows only while the front tab runs Claude; any other tab keeps Terminal's normal Touch Bar.
+**Live insights and controls for your Claude Code sessions, right on the MacBook Touch Bar.**
 
-Needs a Touch Bar MacBook Pro, macOS 13+, Terminal.app and Claude Code. Reads only files Claude Code already writes under `~/.claude`; no network access.
+If you run several Claude Code sessions across Terminal tabs and windows, ClaudeBar shows you at a glance which ones are working, which ones need you, and how much of your usage is left. Each control is one tap. It appears only while the Terminal tab in front is running Claude; every other tab keeps Terminal's normal Touch Bar.
 
-## Install from source
+```
+[5h ▓▓▓░ 42% · 2h10] [🔔 2] │ (◑ api-refactor · 1:42 Bash · npm test) (⚠ docs · approve Edit: README.md) (✓ bugfix · done 3m) › │ [Stop] [auto] [⌘] [＋]
+```
+
+## Features
+
+**Insights**
+- **Every session, every tab and window.** One chip per running Claude session, with your current tab first. Swipe to scroll.
+- **What each one is doing right now.** For example `1:42 Bash · npm test · 2 agents`, `approve Edit: README.md`, `done 3m · cache 52m` or `idle 1h00 · cache cold`.
+- **Status at a glance.**
+  - Center mark: spinner = working, pulsing orange = needs you, green check = finished but you haven't looked yet, grey dot = idle.
+  - Ring around it: context used (green < 50%, yellow 50–79%, red 80%+).
+- **Usage gauge.**
+  - 5-hour and 7-day plan usage, each with its reset time.
+  - A white tick on each bar marks where an even pace would be.
+  - A red `cap 57m` appears when your current pace would hit the limit before the reset.
+- **Attention badge.** The number of other sessions waiting on you or finished unseen. Tap it to jump to the next one.
+- **Details page.** Tap your current chip, or hold any chip.
+  - Shows: title, model + effort, context %, prompt-cache time left, mode, turn time + tokens, running subagents, lines changed, API time, approximate cost, last prompt, folder.
+  - Buttons: copy resume command, open folder, go to tab.
+
+**Controls** (they only act on the session in the front tab, after checking it's really that tab)
+- **Jump**: tap any chip to switch to that session's window and tab.
+- **Allow / Deny**: appear when the session on screen asks for tool approval.
+- **Stop**: interrupts a running turn (needs two taps). Shows as **Esc** when a menu is open, and is hidden when idle.
+- **Mode**: shows the live permission mode (manual / accept edits / plan / auto / bypass); tap to cycle, like Shift+Tab.
+- **⌘ commands**: /compact /context /usage /model /rename /clear /resume /rewind /exit. Typed into the input for you; you press Return.
+- **＋ new**: Claude in a new tab in the same folder, or `--continue`, `--resume`, **Fork this**, or a new window.
+- **Hide** (this tab, until you leave Terminal) and **Quit bar** (two taps).
+
+**Auto-start**: a Claude Code `SessionStart` hook opens ClaudeBar in the background whenever a Claude session starts.
+
+## Requirements
+
+- A MacBook Pro with a Touch Bar (Apple Silicon or Intel)
+- macOS 13 Ventura or newer
+- [Claude Code](https://claude.com/claude-code) running in **Terminal.app** (iTerm, Ghostty and others aren't supported)
+
+## Install
+
+### Download (easiest)
+
+1. Download **[ClaudeBar.zip](https://github.com/iryansa/claudebar/releases/latest/download/ClaudeBar.zip)** from the [latest release](https://github.com/iryansa/claudebar/releases/latest), unzip it, and move `ClaudeBar.app` to Applications.
+2. Open it. The app isn't signed with an Apple Developer ID, so macOS blocks it the first time. Then either:
+   - Go to System Settings → Privacy & Security and click **Open Anyway**, or
+   - Run `xattr -dr com.apple.quarantine /Applications/ClaudeBar.app`
+3. Continue with **First run** below.
+
+### Build from source
 
 ```sh
 git clone https://github.com/iryansa/claudebar.git && cd claudebar
-./build.sh            # needs Xcode Command Line Tools (xcode-select --install)
+./build.sh            # needs Xcode Command Line Tools: xcode-select --install
 ```
 
-On first launch it asks to set up usage data, then macOS asks for Accessibility and Automation → Terminal. Click a Terminal tab running Claude and the Touch Bar switches over. See INSTALL.txt for the prebuilt-zip steps and how to uninstall.
+This builds `~/Applications/ClaudeBar.app` and starts it. `build.sh` signs it with a local certificate (`ClaudeBar Local Signing`, created once in your login keychain), so macOS remembers its permissions across rebuilds.
 
-## Auto-start
+## First run
 
-A Claude Code `SessionStart` hook opens ClaudeBar in the background whenever a Claude session starts (the first-run setup adds it):
+1. **Set up**: ClaudeBar offers to connect to Claude Code. This does two things in `~/.claude/settings.json`, and backs it up first to `settings.json.claudebar-backup`:
+   - It wraps your statusline command, so ClaudeBar gets usage and context data. Your statusline still shows exactly as before.
+   - It adds the `SessionStart` hook for auto-start.
+2. **Permissions**: allow the two prompts.
+   - **Accessibility** (called **Device Control and Data Access** on macOS 27+), so its buttons can press keys in Terminal.
+   - **Automation → Terminal**, to find your Claude tabs and switch to them.
+3. Click a Terminal tab where Claude is running, and the Touch Bar switches to ClaudeBar.
 
-```json
-"hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "timeout": 10,
-  "command": "pgrep -xq ClaudeBar || open -g -b local.claudebar >/dev/null 2>&1 || true" } ] } ] }
-```
+## Privacy and how it works
 
-## Build / run
+ClaudeBar makes no network calls. It only reads what Claude Code already writes, plus your Terminal tabs:
 
-- `./build.sh` builds `~/Applications/ClaudeBar.app` and starts it
-- `./build.sh login` does the same and starts it at login (LaunchAgent, restarts if it crashes)
-- `./build.sh dist` builds `dist/ClaudeBar.zip` for friends: universal (Apple Silicon + Intel), macOS 13+, with `How to install.txt` (from INSTALL.txt). On first launch it offers to set up the statusline data for them (it wraps their statusline and backs up settings.json)
-- `./build.sh remove` stops it and removes the app and LaunchAgent
+- `~/.claude/sessions/<pid>.json`: each session's name, folder and status (`busy` / `idle` / `waiting`, plus what it's waiting for)
+- `~/.claude/touchbar/sl/<sessionId>.json`: a copy of the statusline JSON (context, usage, model, cost, cache), saved by the statusline wrapper. Old files are pruned after 3 days
+- The last 256 KB of each session's transcript, read only when it grows (current tool, subagents, title, last prompt)
+- Terminal tabs via AppleScript: which tab is in front, each tab's tty (matched to each session's process), and the front tab's visible text to read the live mode
+
+Controls send keystrokes only to the front Terminal tab, and only after checking that its tty belongs to the session you tapped.
+
+## Uninstall
+
+1. ⌘ page → **Quit bar** (tap twice), then delete `ClaudeBar.app`.
+2. Restore `~/.claude/settings.json.claudebar-backup` over `~/.claude/settings.json`. Or set `statusLine.command` back to the contents of `~/.claude/touchbar/original-statusline` and remove the `SessionStart` hook that mentions `local.claudebar` (via `/hooks`).
+3. Delete `~/.claude/touchbar`.
+
+## Development
+
+- `./build.sh`: build into `~/Applications` and (re)start
+- `./build.sh login`: also start at login (LaunchAgent, restarts it if it crashes)
+- `./build.sh dist`: universal zip for sharing (`dist/ClaudeBar.zip`, with `How to install.txt` from INSTALL.txt)
+- `./build.sh remove`: stop it and remove the app and the LaunchAgent
 - Icon: `icon.swift` draws it; delete `AppIcon.icns` and rebuild to regenerate
-- Debug: `open --env CLAUDEBAR_DEBUG=1 --stdout /tmp/cb.log ~/Applications/ClaudeBar.app` prints what it detects every 0.5 s
+- Debug log: `open --env CLAUDEBAR_DEBUG=1 --stdout /tmp/cb.log ~/Applications/ClaudeBar.app`
+- If you upgraded from an old ad-hoc build and get repeated permission prompts: `tccutil reset Accessibility local.claudebar && tccutil reset AppleEvents local.claudebar`, then allow again.
 
-Permissions (one-time): **Accessibility** (called **Device Control and Data Access** on macOS 27+; sends keys) and **Automation → Terminal** (reads and switches tabs). `build.sh` signs the app with a local certificate (`ClaudeBar Local Signing`, created once in your login keychain), so these permissions survive rebuilds. If you're upgrading from an older ad-hoc build and get repeated prompts, clear the stale entries once with `tccutil reset Accessibility local.claudebar && tccutil reset AppleEvents local.claudebar`, then allow again.
+It uses a private macOS API (`presentSystemModalTouchBar`) to show a Touch Bar while another app (Terminal) is in front, the same approach tools like BetterTouchTool and MTMR use.
 
-## What it shows
+## License
 
-- **Usage gauge:** 5h and 7d % used, a white tick for an even pace, the reset time, or a red `cap 1h49` when the current pace hits 100 % before the reset
-- **🔔 badge:** number of other sessions waiting on you (orange) or finished but not looked at (green). Tap it, or the gauge, to jump to the next one
-- **Session chips** (swipe to scroll; your current tab comes first):
-  - The ring is context % used: it fills clockwise, green < 50, yellow 50–79, red 80+ (empty = no statusline data yet). The center mark is the status: spinner = busy, pulsing orange = waiting, green check = finished but not seen yet, grey dot = idle
-  - The second line shows what it's doing: `3:12 Bash · git status · 2 agents`, `approve Bash: git push`, `done 4m · cache 52m`, `idle 1h00 · cache cold`
-  - Tap = jump to that window and tab. Tap your current chip (or hold any chip) = details
-
-## Controls (front session only; nothing fires unless the front tab is that session)
-
-- **Allow / Deny:** shown instead of the other controls when the session on screen asks to `approve <tool>` (they send `1` / Esc)
-- **Stop / Esc:** sends Esc. Shows as **Stop** while Claude is working (needs a second tap, "again?"), as **Esc** while a menu or dialog is open (e.g. after /model), and is hidden when idle
-- **Mode pill:** shows the current permission mode, read live from the footer Claude draws on screen (the transcript only records it when a message is sent) (purple auto, teal plan, indigo accept edits, red bypass, grey manual); tap = Shift+Tab to cycle
-- **⌘:** /compact /context /usage /model /rename /clear /resume /rewind /exit. Each is typed into the input without Return, so you press Return yourself. Also **Hide** (hides the bar for this tab until you leave Terminal) and **⏻ Quit bar** (quits ClaudeBar itself, not Claude; needs a second tap; reopen it from Applications)
-- **＋:** new tab in the same window and cwd with `claude`, `--continue`, `--resume`, **Fork this** (`--resume <id> --fork-session`), or a new window
-- **Details page:** title, AI title, model + effort, ctx % of window, prompt-cache warm time, mode, turn time + tokens, running agents, lines +/−, API time, ≈cost, last prompt, cwd; plus **Resume cmd** (copies `cd … && claude --resume <id>`), **Open folder**, **Go to tab**
-
-## Data sources (all reads)
-
-- `~/.claude/sessions/<pid>.json`: name, cwd, status (`busy` / `idle` / `waiting` + `waitingFor`)
-- `~/.claude/touchbar/sl/<sessionId>.json`: copy of the statusline JSON. The first-run setup sets your statusline command to `~/.claude/touchbar/statusline-tee.sh`, which saves it and then runs your original statusline (backup: `settings.json.claudebar-backup`). You can instead add the same save step to your own statusline script. Old files are pruned after 3 days
-- The last 256 KB of each session transcript, read only when it grows
-- The pid's controlling tty, matched to Terminal tabs via AppleScript
+[MIT](LICENSE) © 2026 Siddique Ahmad Ryan
