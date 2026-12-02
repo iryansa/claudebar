@@ -189,7 +189,14 @@ final class Store {
         return e == nil ? r.stringValue : nil
     }
 
-    func pollFront() { frontTTY = terminalRunning ? run(frontScript) : nil }
+    // A failed query (Terminal busy, non-tab window in front) keeps the last answer instead of hiding the bar
+    @discardableResult
+    func pollFront() -> Bool {
+        guard terminalRunning else { frontTTY = nil; return false }
+        guard let t = run(frontScript) else { return false }
+        frontTTY = t
+        return true
+    }
 
     private let screenScript = NSAppleScript(source:
         "tell application \"Terminal\" to return contents of selected tab of front window")!
@@ -220,7 +227,13 @@ final class Store {
     func load() {
         var live = Set<String>()
         for f in (try? FileManager.default.contentsOfDirectory(atPath: SESS_DIR)) ?? [] where f.hasSuffix(".json") {
-            guard let j = readJSON(SESS_DIR + "/" + f), let p = j["pid"] as? Int, let sid = j["sessionId"] as? String,
+            guard let j = readJSON(SESS_DIR + "/" + f) else {
+                if let p = pid_t(f.dropLast(5)), kill(p, 0) == 0, let old = sessions.values.first(where: { $0.pid == p }) {
+                    live.insert(old.id)
+                }
+                continue
+            }
+            guard let p = j["pid"] as? Int, let sid = j["sessionId"] as? String,
                   kill(pid_t(p), 0) == 0, (j["kind"] as? String ?? "interactive") == "interactive" else { continue }
             let isNew = sessions[sid] == nil
             let s = sessions[sid] ?? Session(pid: pid_t(p), id: sid)
@@ -624,6 +637,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
     var hiddenFor: String?
     var tickN = 0, phase = 0
     var screenDue = false   // re-read the mode right after a mode tap
+    var missCount = 0, invisibleCount = 0
 
     override init() {
         super.init()
@@ -690,12 +704,18 @@ final class Bar: NSObject, NSTouchBarDelegate {
             f.seenAt = Date()
             if screenDue || tickN % 2 == 0 { store.pollScreenMode(f); screenDue = false }
         }
-        let want = front != nil && hiddenFor != store.frontTTY
+        var want = front != nil && hiddenFor != store.frontTTY
+        missCount = want ? 0 : missCount + 1
+        if !want, tf, shown, hiddenFor == nil, missCount < 2 { want = true }   // one odd tick doesn't hide it
         if !want, mode != .main { mode = .main }
         setShown(want)
+        // macOS can take the bar away (lock, sleep, another app); put it back
+        let fnHeld = NSEvent.modifierFlags.contains(.function)   // fn shows the F-keys; leave them alone
+        invisibleCount = shown && !touchBar.isVisible && !fnHeld ? invisibleCount + 1 : 0
+        if invisibleCount >= 2 { invisibleCount = 0; shown = false; setShown(true) }
         if shown { update(front) }
         if DEBUG {
-            print("app=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil") front=\(tf) tty=\(store.frontTTY ?? "-") tabs=\(store.tabs.count) sessions=\(store.sessions.values.map { "\($0.name):\($0.status):\($0.tty ?? "-")" }) shown=\(shown)")
+            print("app=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil") front=\(tf) tty=\(store.frontTTY ?? "-") tabs=\(store.tabs.count) sessions=\(store.sessions.values.map { "\($0.name):\($0.status):\($0.tty ?? "-")" }) shown=\(shown) visible=\(touchBar.isVisible)")
             fflush(stdout)
         }
     }
@@ -890,8 +910,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
     // Runs `body` only if Terminal is in front and its selected tab is still this session
     private func keys(_ s: Session, _ body: () -> Void) {
         guard AXIsProcessTrusted() else { askAccessibility(); return }
-        store.pollFront()
-        guard store.terminalFront, let t = store.frontTTY, t == s.tty else { NSSound.beep(); return }
+        guard store.pollFront(), store.terminalFront, let t = store.frontTTY, t == s.tty else { NSSound.beep(); return }
         body()
     }
 
