@@ -833,10 +833,12 @@ final class Bar: NSObject, NSTouchBarDelegate {
             root.setViews([usageView, attention, chipStrip, ctrlStack], in: .leading)
         case .commands:
             let st = Strip()
-            let cmds = ["/compact", "/context", "/usage", "/model", "/rename ", "/clear", "/resume", "/rewind"]
+            let cmds = ["/compact", "/context", "/usage", "/model", "/rename ", "/clear", "/resume", "/rewind", "/exit"]
             st.setViews(cmds.map { c in Pill(c.trimmingCharacters(in: .whitespaces)) { [weak self] in self?.typeCommand(c) } })
             let hide = Pill("Hide", symbol: "eye.slash") { [weak self] in self?.hide() }
-            let quit = Pill("", symbol: "power", tint: NSColor.systemRed.withAlphaComponent(0.5)) { NSApp.terminate(nil) }
+            // Quits ClaudeBar itself (not Claude), so it is labelled and needs a second tap
+            let quit = Pill("Quit bar", symbol: "power", tint: NSColor.systemRed.withAlphaComponent(0.5)) { NSApp.terminate(nil) }
+            quit.confirm = { true }
             root.setViews([back, st, hide, quit], in: .leading)
         case .new:
             let f = store.front

@@ -38,7 +38,7 @@ Permissions (one-time): **Accessibility** (called **Device Control and Data Acce
 - **Allow / Deny:** shown instead of the other controls when the session on screen asks to `approve <tool>` (they send `1` / Esc)
 - **Stop / Esc:** sends Esc. Shows as **Stop** while Claude is working (needs a second tap, "again?"), as **Esc** while a menu or dialog is open (e.g. after /model), and is hidden when idle
 - **Mode pill:** shows the current permission mode, read live from the footer Claude draws on screen (the transcript only records it when a message is sent) (purple auto, teal plan, indigo accept edits, red bypass, grey manual); tap = Shift+Tab to cycle
-- **⌘:** /compact /context /usage /model /rename /clear /resume /rewind. Each is typed into the input without Return, so you press Return yourself. Also **Hide** (hides the bar for this tab until you leave Terminal) and **⏻ Quit**
+- **⌘:** /compact /context /usage /model /rename /clear /resume /rewind /exit. Each is typed into the input without Return, so you press Return yourself. Also **Hide** (hides the bar for this tab until you leave Terminal) and **⏻ Quit bar** (quits ClaudeBar itself, not Claude; needs a second tap; reopen it from Applications)
 - **＋:** new tab in the same window and cwd with `claude`, `--continue`, `--resume`, **Fork this** (`--resume <id> --fork-session`), or a new window
 - **Details page:** title, AI title, model + effort, ctx % of window, prompt-cache warm time, mode, turn time + tokens, running agents, lines +/−, API time, ≈cost, last prompt, cwd; plus **Resume cmd** (copies `cd … && claude --resume <id>`), **Open folder**, **Go to tab**
 
