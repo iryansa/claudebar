@@ -198,8 +198,8 @@ final class Store {
     func pollScreenMode(_ s: Session) {
         guard let text = run(screenScript) else { return }
         let footer = text.split(separator: "\n").suffix(8).map { $0.trimmingCharacters(in: .whitespaces) }
-        let modes = [("auto mode on", "auto"), ("plan mode on", "plan"), ("accept edits on", "acceptEdits"),
-                     ("bypass permissions on", "bypassPermissions")]
+        let modes = [("manual mode", "default"), ("auto mode", "auto"), ("plan mode", "plan"), ("accept edits", "acceptEdits"),
+                     ("bypass permissions", "bypassPermissions"), ("don't ask", "dontAsk")]
         for l in footer where l.contains("shift+tab to cycle") || l.hasPrefix("⏵⏵") || l.hasPrefix("⏸") {
             if let m = modes.first(where: { l.contains($0.0) }) { s.screenMode = m.1; return }
         }
@@ -771,7 +771,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
     }
 
     private func modeName(_ m: String) -> String {
-        ["default": "normal", "acceptEdits": "accept edits", "plan": "plan", "auto": "auto",
+        ["default": "manual", "acceptEdits": "accept edits", "plan": "plan", "auto": "auto",
          "bypassPermissions": "bypass", "dontAsk": "don't ask"][m] ?? (m.isEmpty ? "mode" : m)
     }
 

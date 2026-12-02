@@ -20,7 +20,7 @@ INSTALL
 
 TIPS
 - Swipe the session chips. Tap one to jump to that tab; tap your current one (or hold any) for details.
-- The colored mode button (auto / plan / accept edits / normal) shows the current permission mode; tap it to cycle (same as Shift+Tab).
+- The colored mode button (auto / plan / accept edits / manual) shows the current permission mode; tap it to cycle (same as Shift+Tab).
 - Stop needs two taps while Claude is working.
 - ⌘ page: slash commands are typed for you; press Return yourself. It also has Hide and Quit.
 
