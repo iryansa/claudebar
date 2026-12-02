@@ -984,7 +984,8 @@ func offerStatuslineSetup() {
     let a = NSAlert()
     a.messageText = "Show usage and context on the Touch Bar?"
     a.informativeText = "ClaudeBar reads usage (5h/7d) and context % from Claude Code's statusline. "
-        + "Set up adds a small wrapper as your statusline command; your current statusline still shows as before. "
+        + "Set up adds a small wrapper as your statusline command (your current statusline still shows as before) "
+        + "and a SessionStart hook that opens ClaudeBar whenever a Claude session starts. "
         + "settings.json is backed up to settings.json.claudebar-backup first."
     a.addButton(withTitle: "Set up"); a.addButton(withTitle: "Not now")
     guard a.runModal() == .alertFirstButtonReturn else { UserDefaults.standard.set(true, forKey: "skipSetup"); return }
@@ -1000,6 +1001,15 @@ func offerStatuslineSetup() {
     var n = sl ?? [:]
     n["type"] = "command"; n["command"] = tee
     j["statusLine"] = n
+    // Start ClaudeBar whenever a Claude session starts (added once)
+    var hooks = j["hooks"] as? [String: Any] ?? [:]
+    var start = hooks["SessionStart"] as? [[String: Any]] ?? []
+    let has = start.contains { (($0["hooks"] as? [[String: Any]]) ?? []).contains { ($0["command"] as? String ?? "").contains("local.claudebar") } }
+    if !has {
+        start.append(["hooks": [["type": "command", "timeout": 10,
+                                 "command": "pgrep -xq ClaudeBar || open -g -b local.claudebar >/dev/null 2>&1 || true"]]])
+        hooks["SessionStart"] = start; j["hooks"] = hooks
+    }
     if let d = try? JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .withoutEscapingSlashes]) {
         try? d.write(to: URL(fileURLWithPath: settings))
     }

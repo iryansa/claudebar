@@ -13,6 +13,15 @@ git clone https://github.com/iryansa/claudebar.git && cd claudebar
 
 On first launch it asks to set up usage data, then macOS asks for Accessibility and Automation → Terminal. Click a Terminal tab running Claude and the Touch Bar switches over. See INSTALL.txt for the prebuilt-zip steps and how to uninstall.
 
+## Auto-start
+
+A Claude Code `SessionStart` hook opens ClaudeBar in the background whenever a Claude session starts (the first-run setup adds it):
+
+```json
+"hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "timeout": 10,
+  "command": "pgrep -xq ClaudeBar || open -g -b local.claudebar >/dev/null 2>&1 || true" } ] } ] }
+```
+
 ## Build / run
 
 - `./build.sh` builds `~/Applications/ClaudeBar.app` and starts it

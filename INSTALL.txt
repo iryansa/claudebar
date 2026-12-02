@@ -11,12 +11,12 @@ INSTALL
 2. Open it. macOS will block it because it isn't from an identified developer. Then:
    - Go to System Settings → Privacy & Security, scroll down, and click "Open Anyway",
    - or run in Terminal:  xattr -dr com.apple.quarantine /Applications/ClaudeBar.app
-3. Click "Set up" when it asks about usage data. It adds a small wrapper as your Claude statusline command; your current statusline still shows. A backup is saved as ~/.claude/settings.json.claudebar-backup.
+3. Click "Set up" when it asks about usage data. It adds a small wrapper as your Claude statusline command (your current statusline still shows) and a SessionStart hook so ClaudeBar opens by itself whenever a Claude session starts. A backup is saved as ~/.claude/settings.json.claudebar-backup.
 4. Allow the two permissions it asks for:
    - Accessibility, called "Device Control and Data Access" on macOS 27 and later (so its buttons can press keys in Terminal)
    - Automation → Terminal (to find your Claude tabs and switch to them)
 5. Click a Terminal tab where Claude is running. The Touch Bar switches to ClaudeBar.
-6. Optional: start at login via System Settings → General → Login Items → "+" → ClaudeBar.
+6. Optional: also start it at login via System Settings → General → Login Items → "+" → ClaudeBar.
 
 TIPS
 - Swipe the session chips. Tap one to jump to that tab; tap your current one (or hold any) for details.
@@ -26,5 +26,5 @@ TIPS
 
 UNINSTALL
 1. Quit it (⌘ page → Quit bar, tap twice) and delete ClaudeBar.app.
-2. Put your statusline back: copy ~/.claude/settings.json.claudebar-backup over ~/.claude/settings.json (or set statusLine.command back to what's in ~/.claude/touchbar/original-statusline).
+2. Put your settings back: copy ~/.claude/settings.json.claudebar-backup over ~/.claude/settings.json (or set statusLine.command back to what's in ~/.claude/touchbar/original-statusline and delete the SessionStart hook that mentions local.claudebar, e.g. via /hooks).
 3. Delete the ~/.claude/touchbar folder.
