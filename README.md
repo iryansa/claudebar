@@ -7,7 +7,7 @@ Needs a Touch Bar MacBook Pro, macOS 13+, Terminal.app and Claude Code. Reads on
 ## Install from source
 
 ```sh
-git clone <this repo> claudebar && cd claudebar
+git clone https://github.com/iryansa/claudebar.git && cd claudebar
 ./build.sh            # needs Xcode Command Line Tools (xcode-select --install)
 ```
 
