@@ -1,0 +1,30 @@
+ClaudeBar: Touch Bar for Claude Code
+=====================================
+
+Shows your Claude Code sessions on the Touch Bar while a Claude tab is in front in Terminal.app: what each one is doing, which ones need you, context %, 5h/7d usage, and quick controls (jump to a tab, stop, mode, Allow/Deny, slash commands, new Claude tab). Other Terminal tabs keep the normal Touch Bar.
+
+Needs: a MacBook Pro with a Touch Bar, macOS 13 (Ventura) or newer, Claude Code, and Terminal.app (iTerm and others are not supported).
+Privacy: it only reads files Claude Code already writes in ~/.claude. No network access.
+
+INSTALL
+1. Unzip and move ClaudeBar.app to your Applications folder.
+2. Open it. macOS will block it because it isn't from an identified developer. Then:
+   - Go to System Settings → Privacy & Security, scroll down, and click "Open Anyway",
+   - or run in Terminal:  xattr -dr com.apple.quarantine /Applications/ClaudeBar.app
+3. Click "Set up" when it asks about usage data. It adds a small wrapper as your Claude statusline command; your current statusline still shows. A backup is saved as ~/.claude/settings.json.claudebar-backup.
+4. Allow the two permissions it asks for:
+   - Accessibility (so its buttons can press keys in Terminal)
+   - Automation → Terminal (to find your Claude tabs and switch to them)
+5. Click a Terminal tab where Claude is running. The Touch Bar switches to ClaudeBar.
+6. Optional: start at login via System Settings → General → Login Items → "+" → ClaudeBar.
+
+TIPS
+- Swipe the session chips. Tap one to jump to that tab; tap your current one (or hold any) for details.
+- The colored mode button (auto / plan / accept edits / normal) shows the current permission mode; tap it to cycle (same as Shift+Tab).
+- Stop needs two taps while Claude is working.
+- ⌘ page: slash commands are typed for you; press Return yourself. It also has Hide and Quit.
+
+UNINSTALL
+1. Quit it (⌘ page → power button) and delete ClaudeBar.app.
+2. Put your statusline back: copy ~/.claude/settings.json.claudebar-backup over ~/.claude/settings.json (or set statusLine.command back to what's in ~/.claude/touchbar/original-statusline).
+3. Delete the ~/.claude/touchbar folder.
