@@ -13,7 +13,7 @@ INSTALL
    - or run in Terminal:  xattr -dr com.apple.quarantine /Applications/ClaudeBar.app
 3. Click "Set up" when it asks about usage data. It adds a small wrapper as your Claude statusline command; your current statusline still shows. A backup is saved as ~/.claude/settings.json.claudebar-backup.
 4. Allow the two permissions it asks for:
-   - Accessibility (so its buttons can press keys in Terminal)
+   - Accessibility, called "Device Control and Data Access" on macOS 27 and later (so its buttons can press keys in Terminal)
    - Automation → Terminal (to find your Claude tabs and switch to them)
 5. Click a Terminal tab where Claude is running. The Touch Bar switches to ClaudeBar.
 6. Optional: start at login via System Settings → General → Login Items → "+" → ClaudeBar.
