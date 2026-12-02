@@ -134,6 +134,7 @@ final class Session {
     var sl = SL(), tail = Tail()
     var seenAt = Date.distantPast
     var tailSize: UInt64 = 0
+    var screenMode: String?   // live mode read from the screen footer
     init(pid: pid_t, id: String) { self.pid = pid; self.id = id }
 
     var busy: Bool { status == "busy" }
@@ -141,6 +142,8 @@ final class Session {
     var approve: Bool { waiting && waitingFor.hasPrefix("approve ") && waitingFor != "approve plan" }
     var unread: Bool { status == "idle" && statusAt > seenAt }
     var label: String { tail.title.isEmpty ? name : tail.title }
+    // The transcript only records the mode when a message is sent, so prefer the screen
+    var mode: String { screenMode ?? tail.mode }
 }
 
 // MARK: - Store (all reads)
@@ -187,6 +190,21 @@ final class Store {
     }
 
     func pollFront() { frontTTY = terminalRunning ? run(frontScript) : nil }
+
+    private let screenScript = NSAppleScript(source:
+        "tell application \"Terminal\" to return contents of selected tab of front window")!
+
+    // Live permission mode from the footer Claude draws under the input box (read-only)
+    func pollScreenMode(_ s: Session) {
+        guard let text = run(screenScript) else { return }
+        let footer = text.split(separator: "\n").suffix(8).map { $0.trimmingCharacters(in: .whitespaces) }
+        let modes = [("auto mode on", "auto"), ("plan mode on", "plan"), ("accept edits on", "acceptEdits"),
+                     ("bypass permissions on", "bypassPermissions")]
+        for l in footer where l.contains("shift+tab to cycle") || l.hasPrefix("⏵⏵") || l.hasPrefix("⏸") {
+            if let m = modes.first(where: { l.contains($0.0) }) { s.screenMode = m.1; return }
+        }
+        if footer.contains(where: { $0.contains("? for shortcuts") }) { s.screenMode = "default" }
+    }
 
     func pollTabs() {
         guard terminalRunning, let out = run(tabsScript) else { tabs = [:]; return }
@@ -605,6 +623,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
     var shown = false
     var hiddenFor: String?
     var tickN = 0, phase = 0
+    var screenDue = false   // re-read the mode right after a mode tap
 
     override init() {
         super.init()
@@ -667,7 +686,10 @@ final class Bar: NSObject, NSTouchBarDelegate {
         }
         store.load()
         let front = tf ? store.front : nil
-        if let f = front { f.seenAt = Date() }
+        if let f = front {
+            f.seenAt = Date()
+            if screenDue || tickN % 2 == 0 { store.pollScreenMode(f); screenDue = false }
+        }
         let want = front != nil && hiddenFor != store.frontTTY
         if !want, mode != .main { mode = .main }
         setShown(want)
@@ -744,7 +766,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
 
         // controls for the front session
         guard let f = front else { return }
-        let sig = "\(f.id)|\(f.approve)|\(f.busy)|\(f.tail.mode)"
+        let sig = "\(f.id)|\(f.approve)|\(f.status)|\(f.mode)"
         if sig != ctrlSig { ctrlSig = sig; buildControls(f) }
     }
 
@@ -761,15 +783,22 @@ final class Bar: NSObject, NSTouchBarDelegate {
             v.append(Pill("Deny", symbol: "xmark", tint: NSColor.systemRed.withAlphaComponent(0.8)) { [weak self] in
                 self?.keys(f) { key(53) } })
         } else {
-            let stop = Pill(f.busy ? "Stop" : "", symbol: "stop.fill",
-                            tint: f.busy ? NSColor.systemRed.withAlphaComponent(0.55) : NSColor(white: 0.24, alpha: 1)) { [weak self] in
-                self?.keys(f) { key(53) } }
-            stop.confirm = { f.busy }   // interrupting a running turn needs a second tap
-            v.append(stop)
-            let mc: NSColor = f.tail.mode == "plan" ? .systemTeal : f.tail.mode == "auto" ? .systemPurple
-                : f.tail.mode == "acceptEdits" ? .systemIndigo : f.tail.mode == "bypassPermissions" ? .systemRed : NSColor(white: 0.24, alpha: 1)
-            v.append(Pill(modeName(f.tail.mode), symbol: "arrow.triangle.2.circlepath", tint: mc.withAlphaComponent(0.7)) { [weak self] in
-                self?.keys(f) { key(48, .maskShift) } })
+            // Esc: Stop while working, Esc while a menu/dialog is open, hidden when idle
+            if f.busy || f.waiting {
+                let esc = Pill(f.busy ? "Stop" : "Esc", symbol: f.busy ? "stop.fill" : "escape",
+                               tint: f.busy ? NSColor.systemRed.withAlphaComponent(0.55) : NSColor(white: 0.24, alpha: 1)) { [weak self] in
+                    self?.keys(f) { key(53) } }
+                esc.confirm = { f.busy }   // interrupting a running turn needs a second tap
+                v.append(esc)
+            }
+            let m = f.mode
+            let mc: NSColor = m == "plan" ? .systemTeal : m == "auto" ? .systemPurple
+                : m == "acceptEdits" ? .systemIndigo : m == "bypassPermissions" ? .systemRed : NSColor(white: 0.24, alpha: 1)
+            v.append(Pill(modeName(m), symbol: "arrow.triangle.2.circlepath", tint: mc.withAlphaComponent(0.7)) { [weak self] in
+                self?.keys(f) { key(48, .maskShift) }
+                self?.screenDue = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.tick() }
+            })
         }
         v.append(Pill("", symbol: "command") { [weak self] in self?.mode = .commands })
         v.append(Pill("", symbol: "plus") { [weak self] in self?.mode = .new })
@@ -821,7 +850,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
         if !x.model.isEmpty { d.append(x.model + (x.effort.isEmpty ? "" : " · " + x.effort)) }
         if let c = x.ctx { d.append("ctx \(Int(c))%" + (x.ctxSize > 0 ? " of \(x.ctxSize >= 1_000_000 ? "1M" : "\(x.ctxSize / 1000)k")" : "")) }
         if let e = x.cacheExp { let l = e - Date().timeIntervalSince1970; d.append(l > 0 ? "cache warm \(dur(l))" : "cache cold") }
-        if !s.tail.mode.isEmpty { d.append("mode " + modeName(s.tail.mode)) }
+        if !s.mode.isEmpty { d.append("mode " + modeName(s.mode)) }
         if s.busy { d.append("turn \(clock(Date().timeIntervalSince(s.statusAt))) · \(kfmt(s.tail.turnOut)) tok") }
         if s.tail.agents > 0 { d.append("\(s.tail.agents) agents running") }
         if x.added + x.removed > 0 { d.append("+\(x.added) −\(x.removed) lines") }
