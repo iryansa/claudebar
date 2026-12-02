@@ -1028,6 +1028,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+// MARK: - README images (./build.sh screenshot)
+
+// Draws the bar with demo sessions using the real views, so README images match the app
+final class BarBackground: NSView {
+    override func draw(_ r: NSRect) {
+        NSColor.black.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
+    }
+}
+
+func renderDemo(approve: Bool) -> Data {
+    let now = Date().timeIntervalSince1970
+    var u = SL()
+    u.five = 42; u.fiveReset = now + 2 * 3600 + 600; u.seven = 31; u.sevenReset = now + 3 * 86400 + 4 * 3600
+    let usage = UsageView(frame: .zero); usage.set(u)
+    func chip(_ n: String, _ sub: String, _ kind: Int, _ ctx: Double, front: Bool = false) -> ChipView {
+        let c = ChipView(frame: .zero); c.set(name: n, sub: sub, kind: kind, ctx: ctx, front: front); c.phase = 8; return c
+    }
+    let chips = approve
+        ? [chip("docs", "approve Edit: README.md", 2, 62, front: true), chip("api-refactor", "1:42 Bash · npm test", 1, 38),
+           chip("bugfix", "done 3m · cache 52m", 3, 21), chip("research", "idle 14m · cache 41m", 0, 84)]
+        : [chip("api-refactor", "1:42 Bash · npm test", 1, 38, front: true), chip("docs", "approve Edit: README.md", 2, 62),
+           chip("bugfix", "done 3m · cache 52m", 3, 21), chip("research", "idle 14m · cache 41m", 0, 84)]
+    let left: [NSView] = [usage, Pill("2", symbol: "bell.badge.fill", tint: C_WAIT)]
+    let right: [NSView] = (approve
+        ? [Pill("Allow", symbol: "checkmark", tint: NSColor.systemGreen.withAlphaComponent(0.85)),
+           Pill("Deny", symbol: "xmark", tint: NSColor.systemRed.withAlphaComponent(0.8))]
+        : [Pill("Stop", symbol: "stop.fill", tint: NSColor.systemRed.withAlphaComponent(0.55)),
+           Pill("auto", symbol: "arrow.triangle.2.circlepath", tint: NSColor.systemPurple.withAlphaComponent(0.7))])
+        + [Pill("", symbol: "command"), Pill("", symbol: "plus")]
+
+    let pad: CGFloat = 8, gap: CGFloat = 6, h: CGFloat = 30
+    let root = BarBackground(frame: NSRect(x: 0, y: 0, width: BAR_WIDTH + 2 * pad, height: h + 2 * pad))
+    var x = pad
+    for v in left { v.frame = NSRect(x: x, y: pad, width: v.intrinsicContentSize.width, height: h); root.addSubview(v); x += v.frame.width + gap }
+    var rx = BAR_WIDTH + pad
+    for v in right.reversed() {
+        rx -= v.intrinsicContentSize.width
+        v.frame = NSRect(x: rx, y: pad, width: v.intrinsicContentSize.width, height: h); root.addSubview(v); rx -= gap
+    }
+    let strip = NSView(frame: NSRect(x: x, y: pad, width: rx - x, height: h))   // chips that don't fit are cut, like the real strip
+    strip.wantsLayer = true; strip.layer?.masksToBounds = true
+    var cx: CGFloat = 0
+    for c in chips { c.frame = NSRect(x: cx, y: 0, width: c.intrinsicContentSize.width, height: h); strip.addSubview(c); cx += c.frame.width + 5 }
+    root.addSubview(strip)
+
+    let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds)!
+    root.cacheDisplay(in: root.bounds, to: rep)
+    return rep.representation(using: .png, properties: [:])!
+}
+
+if let dir = ProcessInfo.processInfo.environment["CLAUDEBAR_RENDER"] {
+    _ = NSApplication.shared
+    try! renderDemo(approve: false).write(to: URL(fileURLWithPath: dir + "/touchbar.png"))
+    try! renderDemo(approve: true).write(to: URL(fileURLWithPath: dir + "/touchbar-approve.png"))
+    exit(0)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

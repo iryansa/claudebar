@@ -6,9 +6,7 @@
 
 If you run several Claude Code sessions across Terminal tabs and windows, ClaudeBar shows you at a glance which ones are working, which ones need you, and how much of your usage is left. Each control is one tap. It appears only while the Terminal tab in front is running Claude; every other tab keeps Terminal's normal Touch Bar.
 
-```
-[5h ▓▓▓░ 42% · 2h10] [🔔 2] │ (◑ api-refactor · 1:42 Bash · npm test) (⚠ docs · approve Edit: README.md) (✓ bugfix · done 3m) › │ [Stop] [auto] [⌘] [＋]
-```
+<p align="center"><img src="docs/touchbar.png" alt="ClaudeBar on the Touch Bar: usage gauge, attention badge, session chips, and controls" width="100%"></p>
 
 ## Features
 
@@ -28,6 +26,9 @@ If you run several Claude Code sessions across Terminal tabs and windows, Claude
   - Buttons: copy resume command, open folder, go to tab.
 
 **Controls** (they only act on the session in the front tab, after checking it's really that tab)
+
+<p align="center"><img src="docs/touchbar-approve.png" alt="ClaudeBar when the session in front asks for approval: Allow and Deny buttons" width="100%"></p>
+
 - **Jump**: tap any chip to switch to that session's window and tab.
 - **Allow / Deny**: appear when the session on screen asks for tool approval.
 - **Stop**: interrupts a running turn (needs two taps). Shows as **Esc** when a menu is open, and is hidden when idle.
@@ -97,6 +98,7 @@ Controls send keystrokes only to the front Terminal tab, and only after checking
 - `./build.sh dist`: universal zip for sharing (`dist/ClaudeBar.zip`, with `How to install.txt` from INSTALL.txt)
 - `./build.sh remove`: stop it and remove the app and the LaunchAgent
 - Icon: `icon.swift` draws it; delete `AppIcon.icns` and rebuild to regenerate
+- README images: `./build.sh screenshot` redraws `docs/touchbar*.png` with the app's own views and demo sessions
 - Debug log: `open --env CLAUDEBAR_DEBUG=1 --stdout /tmp/cb.log ~/Applications/ClaudeBar.app`
 - If you upgraded from an old ad-hoc build and get repeated permission prompts: `tccutil reset Accessibility local.claudebar && tccutil reset AppleEvents local.claudebar`, then allow again.
 

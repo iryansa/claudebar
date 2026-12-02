@@ -3,12 +3,19 @@
 #   ./build.sh         build into ~/Applications and (re)start it
 #   ./build.sh login   same, plus start at login (LaunchAgent)
 #   ./build.sh dist    universal (Apple Silicon + Intel) zip for sharing: dist/ClaudeBar.zip
+#   ./build.sh screenshot  redraw the README images (docs/touchbar*.png)
 #   ./build.sh remove  stop it and remove the app + LaunchAgent
 set -euo pipefail
 cd "$(dirname "$0")"
 APP="$HOME/Applications/ClaudeBar.app"
 AGENT="$HOME/Library/LaunchAgents/local.claudebar.plist"
 FLAGS=(-O -swift-version 5 -file-prefix-map "$PWD=.")   # keep local paths out of the binary
+
+if [ "${1:-}" = screenshot ]; then   # README images, drawn by the app's own views with demo data
+  T=$(mktemp -d); swiftc "${FLAGS[@]}" main.swift -o "$T/cb"; mkdir -p docs
+  CLAUDEBAR_RENDER="$PWD/docs" "$T/cb"; rm -rf "$T"
+  echo "wrote docs/touchbar.png docs/touchbar-approve.png"; exit 0
+fi
 
 if [ "${1:-}" = remove ]; then
   launchctl bootout "gui/$(id -u)" "$AGENT" 2>/dev/null || true
