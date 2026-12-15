@@ -29,7 +29,7 @@ If you run several Claude Code sessions across Terminal or [Rex](https://www.sup
 
 <p align="center"><img src="docs/touchbar-approve.png" alt="ClaudeBar when the session in front asks for approval: Allow and Deny buttons" width="100%"></p>
 
-- **Jump**: tap any chip to switch to that session's window and tab.
+- **Jump**: tap any chip to switch to that session's window and tab. In Rex, jumping to another Rex session needs **Settings → General → Remote Control** on.
 - **Allow / Deny**: appear when the session on screen asks for tool approval.
 - **Stop**: interrupts a running turn (needs two taps). Shows as **Esc** when a menu is open, and is hidden when idle.
 - **Mode**: shows the live permission mode (manual / accept edits / plan / auto / bypass); tap to cycle, like Shift+Tab.

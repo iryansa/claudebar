@@ -151,7 +151,7 @@ func summarize(_ name: String, _ inp: [String: Any]) -> String {
 
 // MARK: - Model
 
-struct Tab { let wid: Int; let windex: Int; let index: Int; var rexSession = "", rexBlock = "" }
+struct Tab { let wid: Int; let windex: Int; let index: Int; var rexSession = "", rexWindow = "", rexBlock = "" }
 
 struct Tail {                // facts from the end of a transcript
     var mode = ""            // permission mode
@@ -322,7 +322,7 @@ final class Store {
                     for b in l["blocks"] as? [[String: Any]] ?? [] where b["creator_name"] as? String == "com.superlogical.terminal" {
                         guard let bid = b["block_id"] as? String else { continue }
                         live.insert(bid)
-                        if let t = rexTTY(bid) { m[t] = Tab(wid: 1_000_000 + si, windex: 0, index: wi + 1, rexSession: sid, rexBlock: bid) }
+                        if let t = rexTTY(bid) { m[t] = Tab(wid: 1_000_000 + si, windex: 0, index: wi + 1, rexSession: sid, rexWindow: w["window_id"] as? String ?? "", rexBlock: bid) }
                     }
                 }
             }
@@ -1002,6 +1002,8 @@ final class Bar: NSObject, NSTouchBarDelegate {
     private func jump(_ s: Session) {
         guard let t = s.tab else { NSSound.beep(); return }
         if !t.rexBlock.isEmpty {
+            // Put the tab's session on screen if it isn't (needs Rex's Remote Control setting), then its pane
+            rex(["do", "session.select", "session_id=" + t.rexSession, "window_id=" + t.rexWindow])
             rex(["api", "call", "session.focus_block", rexArg(["session_id": t.rexSession, "block_id": t.rexBlock])])
             NSRunningApplication.runningApplications(withBundleIdentifier: REX_ID).first?.activate()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.tick(force: true) }
