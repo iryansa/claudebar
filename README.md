@@ -4,7 +4,7 @@
 
 **Live insights and controls for your Claude Code sessions, right on the MacBook Touch Bar.**
 
-If you run several Claude Code sessions across Terminal tabs and windows, ClaudeBar shows you at a glance which ones are working, which ones need you, and how much of your usage is left. Each control is one tap. It appears only while the Terminal tab in front is running Claude; every other tab keeps Terminal's normal Touch Bar.
+If you run several Claude Code sessions across Terminal or [Rex](https://www.superlogical.com/rex) tabs and windows, ClaudeBar shows you at a glance which ones are working, which ones need you, and how much of your usage is left. Each control is one tap. It appears only while the tab in front is running Claude; every other tab keeps the app's normal Touch Bar.
 
 <p align="center"><img src="docs/touchbar.png" alt="ClaudeBar on the Touch Bar: usage gauge, attention badge, session chips, and controls" width="100%"></p>
 
@@ -35,7 +35,8 @@ If you run several Claude Code sessions across Terminal tabs and windows, Claude
 - **Mode**: shows the live permission mode (manual / accept edits / plan / auto / bypass); tap to cycle, like Shift+Tab.
 - **⌘ commands**: /compact /context /usage /model /rename /clear /resume /rewind /exit. Typed into the input for you; you press Return.
 - **＋ new**: Claude in a new tab in the same folder, or `--continue`, `--resume`, **Fork this**, or a new window.
-- **Hide** (this tab, until you leave Terminal) and **Quit bar** (two taps).
+- **Hide** (this tab, until you leave the terminal app) and **Quit bar** (two taps).
+- **Project logos**: if `~/.config/projects/projects.json` gives a session's folder a logo, its chip shows it (the same file Rex tab logos use).
 
 **Auto-start**: a Claude Code `SessionStart` hook opens ClaudeBar in the background whenever a Claude session starts.
 
@@ -43,7 +44,7 @@ If you run several Claude Code sessions across Terminal tabs and windows, Claude
 
 - A MacBook Pro with a Touch Bar (Apple Silicon or Intel)
 - macOS 13 Ventura or newer
-- [Claude Code](https://claude.com/claude-code) running in **Terminal.app** (iTerm, Ghostty and others aren't supported)
+- [Claude Code](https://claude.com/claude-code) running in **Terminal.app** or **Rex** (iTerm, Ghostty and others aren't supported)
 
 ## Install
 
@@ -70,20 +71,21 @@ This builds `~/Applications/ClaudeBar.app` and starts it. `build.sh` signs it wi
    - It wraps your statusline command, so ClaudeBar gets usage and context data. Your statusline still shows exactly as before.
    - It adds the `SessionStart` hook for auto-start.
 2. **Permissions**: allow the two prompts.
-   - **Accessibility** (called **Device Control and Data Access** on macOS 27+), so its buttons can press keys in Terminal.
-   - **Automation → Terminal**, to find your Claude tabs and switch to them.
-3. Click a Terminal tab where Claude is running, and the Touch Bar switches to ClaudeBar.
+   - **Accessibility** (called **Device Control and Data Access** on macOS 27+), so its buttons can press keys in your terminal.
+   - **Automation → Terminal**, to find your Claude tabs and switch to them (Terminal only; Rex needs no prompt).
+3. Click a Terminal or Rex tab where Claude is running, and the Touch Bar switches to ClaudeBar.
 
 ## Privacy and how it works
 
-ClaudeBar makes no network calls. It only reads what Claude Code already writes, plus your Terminal tabs:
+ClaudeBar makes no network calls. It only reads what Claude Code already writes, plus your terminal tabs:
 
 - `~/.claude/sessions/<pid>.json`: each session's name, folder and status (`busy` / `idle` / `waiting`, plus what it's waiting for)
 - `~/.claude/touchbar/sl/<sessionId>.json`: a copy of the statusline JSON (context, usage, model, cost, cache), saved by the statusline wrapper. Old files are pruned after 3 days
 - The last 256 KB of each session's transcript, read only when it grows (current tool, subagents, title, last prompt)
 - Terminal tabs via AppleScript: which tab is in front, each tab's tty (matched to each session's process), and the front tab's visible text to read the live mode
+- Rex tabs via the `rex` command that comes with Rex: the same three things, plus focusing a tab when you jump to it and opening a new tab
 
-Controls send keystrokes only to the front Terminal tab, and only after checking that its tty belongs to the session you tapped.
+Controls send keystrokes only to the front tab, and only after checking that its tty belongs to the session you tapped.
 
 ## Uninstall
 

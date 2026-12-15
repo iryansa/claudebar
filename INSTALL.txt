@@ -3,7 +3,7 @@ ClaudeBar: Touch Bar for Claude Code
 
 Shows your Claude Code sessions on the Touch Bar while a Claude tab is in front in Terminal.app: what each one is doing, which ones need you, context %, 5h/7d usage, and quick controls (jump to a tab, stop, mode, Allow/Deny, slash commands, new Claude tab). Other Terminal tabs keep the normal Touch Bar.
 
-Needs: a MacBook Pro with a Touch Bar, macOS 13 (Ventura) or newer, Claude Code, and Terminal.app (iTerm and others are not supported).
+Needs: a MacBook Pro with a Touch Bar, macOS 13 (Ventura) or newer, Claude Code, and Terminal.app or Rex (iTerm and others are not supported).
 Privacy: it only reads files Claude Code already writes in ~/.claude. No network access.
 
 INSTALL

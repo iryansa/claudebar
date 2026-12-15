@@ -1,5 +1,5 @@
-// ClaudeBar: Touch Bar for Claude Code sessions in Terminal.app.
-// Shows only while the front Terminal tab runs Claude; other tabs keep the normal bar.
+// ClaudeBar: Touch Bar for Claude Code sessions in Terminal.app and Rex.
+// Shows only while the front tab runs Claude; other tabs keep the normal bar.
 // Insights only read files; controls type keys into the front tab after checking its tty.
 import AppKit
 import Darwin
@@ -8,6 +8,8 @@ let HOME = NSHomeDirectory()
 let SESS_DIR = HOME + "/.claude/sessions"
 let SL_DIR = HOME + "/.claude/touchbar/sl"
 let TERM_ID = "com.apple.Terminal"
+let REX_ID = "com.superlogical.rex"
+let REX_BIN = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
 let BAR_WIDTH: CGFloat = 1000
 let DEBUG = ProcessInfo.processInfo.environment["CLAUDEBAR_DEBUG"] != nil
 
@@ -18,6 +20,51 @@ func readJSON(_ p: String) -> [String: Any]? {
     return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
 }
 func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+
+// Runs the rex CLI; never starts a Rex server, gives up after 1 s
+@discardableResult
+func rex(_ args: [String]) -> Data? {
+    guard FileManager.default.isExecutableFile(atPath: REX_BIN) else { return nil }
+    let p = Process(), out = Pipe()
+    p.executableURL = URL(fileURLWithPath: REX_BIN)
+    p.arguments = ["--autostart=false", "--timeout", "1s"] + args
+    // Started from a Rex pane, these would limit rex to that pane's session
+    var env = ProcessInfo.processInfo.environment
+    env["REX_BLOCK"] = nil; env["REX_SESSION"] = nil
+    p.environment = env
+    p.standardOutput = out; p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return nil }
+    let d = out.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    return p.terminationStatus == 0 ? d : nil
+}
+func rexJSON(_ args: [String]) -> [String: Any]? {
+    rex(args).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+}
+func rexArg(_ o: [String: String]) -> String {
+    String(data: (try? JSONSerialization.data(withJSONObject: o)) ?? Data(), encoding: .utf8) ?? "{}"
+}
+
+// Project logo for a folder from ~/.config/projects/projects.json (same file and rules as the
+// Rex tab logos); "" when the file or a logo is missing
+let PROJECTS_JSON = HOME + "/.config/projects/projects.json"
+var projectsCache: (Date, [String: Any])?
+func projectLogo(_ cwd: String) -> String {
+    guard let m = (try? FileManager.default.attributesOfItem(atPath: PROJECTS_JSON))?[.modificationDate] as? Date else { return "" }
+    if projectsCache?.0 != m { projectsCache = readJSON(PROJECTS_JSON).map { (m, $0) } }
+    guard let j = projectsCache?.1, var root = j["root"] as? String else { return "" }
+    if root.hasPrefix("~") { root = HOME + root.dropFirst() }
+    while root.hasSuffix("/") { root.removeLast() }
+    guard cwd.hasPrefix(root + "/") else { return "" }
+    let parts = cwd.dropFirst(root.count + 1).split(separator: "/").map { $0.lowercased() }
+    guard var key = parts.first else { return "" }
+    if parts.count > 1, (j["containers"] as? [String] ?? []).contains(where: { $0.lowercased() == key }) { key = parts[1] }
+    guard let p = (j["projects"] as? [String: Any])?[key] as? [String: Any], let logo = p["logo"] as? String, !logo.isEmpty else { return "" }
+    var hex = logo.uppercased()
+    for pre in ["U+", "0X"] where hex.hasPrefix(pre) { hex.removeFirst(pre.count) }
+    guard (4...6).contains(hex.count), let cp = UInt32(hex, radix: 16), let u = Unicode.Scalar(cp) else { return logo }
+    return String(Character(u))
+}
 
 // 42s, 3m, 1h05, 2d4h
 func dur(_ secs: Double) -> String {
@@ -104,7 +151,7 @@ func summarize(_ name: String, _ inp: [String: Any]) -> String {
 
 // MARK: - Model
 
-struct Tab { let wid: Int; let windex: Int; let index: Int }
+struct Tab { let wid: Int; let windex: Int; let index: Int; var rexSession = "", rexBlock = "" }
 
 struct Tail {                // facts from the end of a transcript
     var mode = ""            // permission mode
@@ -177,7 +224,12 @@ final class Store {
         "tell application \"Terminal\" to return tty of selected tab of front window")!
 
     var terminalRunning: Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: TERM_ID).isEmpty }
-    var terminalFront: Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == TERM_ID }
+    var rexRunning: Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: REX_ID).isEmpty }
+    var rexFront: Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == REX_ID }
+    // Terminal or Rex is the front app
+    var terminalFront: Bool { [TERM_ID, REX_ID].contains(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "") }
+    var frontRex: (session: String, block: String)?   // Rex pane in front, when Rex is
+    private var rexTTYs: [String: String] = [:]       // Rex block -> tty (fixed for the pane's life)
     var front: Session? {
         guard let t = frontTTY else { return nil }
         return sessions.values.first { $0.tty == t }
@@ -192,6 +244,12 @@ final class Store {
     // A failed query (Terminal busy, non-tab window in front) keeps the last answer instead of hiding the bar
     @discardableResult
     func pollFront() -> Bool {
+        if rexFront {
+            guard let f = rexFrontPane() else { return false }   // Rex busy: keep the last answer
+            frontRex = f; frontTTY = rexTTY(f.block)            // nil: front pane isn't a terminal
+            return frontTTY != nil
+        }
+        frontRex = nil
         guard terminalRunning else { frontTTY = nil; return false }
         guard let t = run(frontScript) else { return false }
         frontTTY = t
@@ -203,7 +261,8 @@ final class Store {
 
     // Live permission mode from the footer Claude draws under the input box (read-only)
     func pollScreenMode(_ s: Session) {
-        guard let text = run(screenScript) else { return }
+        let screen = frontRex.map { f in rex(["capture", "-b", f.block, "--trim"]).flatMap { String(data: $0, encoding: .utf8) } }
+        guard let text = screen ?? run(screenScript) else { return }
         let footer = text.split(separator: "\n").suffix(8).map { $0.trimmingCharacters(in: .whitespaces) }
         let modes = [("manual mode", "default"), ("auto mode", "auto"), ("plan mode", "plan"), ("accept edits", "acceptEdits"),
                      ("bypass permissions", "bypassPermissions"), ("don't ask", "dontAsk")]
@@ -214,14 +273,62 @@ final class Store {
     }
 
     func pollTabs() {
-        guard terminalRunning, let out = run(tabsScript) else { tabs = [:]; return }
-        var m: [String: Tab] = [:]
-        for line in out.split(separator: "\n") {
-            let p = line.split(separator: "|").map(String.init)
-            guard p.count == 4, let w = Int(p[0]), let wi = Int(p[1]), let ti = Int(p[2]) else { continue }
-            m[p[3]] = Tab(wid: w, windex: wi, index: ti)
+        var m = rexTabs()
+        if terminalRunning, let out = run(tabsScript) {
+            for line in out.split(separator: "\n") {
+                let p = line.split(separator: "|").map(String.init)
+                guard p.count == 4, let w = Int(p[0]), let wi = Int(p[1]), let ti = Int(p[2]) else { continue }
+                m[p[3]] = Tab(wid: w, windex: wi, index: ti)
+            }
         }
         tabs = m
+    }
+
+    // MARK: Rex (read-only rex CLI calls)
+
+    private func rexView(_ sid: String) -> [String: Any]? {
+        rexJSON(["api", "call", "session.view", rexArg(["session_id": sid])])
+    }
+
+    // The tty of a Rex pane, from the process running in it
+    private func rexTTY(_ block: String) -> String? {
+        if let t = rexTTYs[block] { return t }
+        guard let p = rexJSON(["block", "call", "-b", block, "process", "{}"]),
+              let fg = p["foreground"] as? [String: Any], let pid = fg["pid"] as? Int,
+              let t = ttyOf(pid_t(pid)) else { return nil }
+        rexTTYs[block] = t
+        return t
+    }
+
+    // Focused pane of the active tab in the session Rex shows in front (Rex saves that session as it changes)
+    private func rexFrontPane() -> (session: String, block: String)? {
+        guard let d = UserDefaults(suiteName: REX_ID)?.data(forKey: "Workspace.lastFocusedSession"),
+              let sid = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["sessionID"] as? String,
+              let v = rexView(sid), let aw = v["active_window_id"] as? String,
+              let w = (v["windows"] as? [[String: Any]])?.first(where: { $0["window_id"] as? String == aw }),
+              let b = w["focused_block_id"] as? String else { return nil }
+        return (sid, b)
+    }
+
+    // tty -> tab for every Rex terminal pane; sorts after Terminal's tabs
+    private func rexTabs() -> [String: Tab] {
+        guard rexRunning else { rexTTYs = [:]; return [:] }   // panes get new ttys after a Rex restart
+        guard let list = rexJSON(["api", "call", "session.list"])?["sessions"] as? [[String: Any]] else { return [:] }
+        var m: [String: Tab] = [:], live = Set<String>()
+        for (si, s) in list.enumerated() {
+            guard let sid = s["session_id"] as? String, let ws = rexView(sid)?["windows"] as? [[String: Any]] else { continue }
+            for (wi, w) in ws.enumerated() {
+                for l in w["layers"] as? [[String: Any]] ?? [] {
+                    for b in l["blocks"] as? [[String: Any]] ?? [] where b["creator_name"] as? String == "com.superlogical.terminal" {
+                        guard let bid = b["block_id"] as? String else { continue }
+                        live.insert(bid)
+                        if let t = rexTTY(bid) { m[t] = Tab(wid: 1_000_000 + si, windex: 0, index: wi + 1, rexSession: sid, rexBlock: bid) }
+                    }
+                }
+            }
+        }
+        rexTTYs = rexTTYs.filter { live.contains($0.key) }
+        return m
     }
 
     func load() {
@@ -769,6 +876,8 @@ final class Bar: NSObject, NSTouchBarDelegate {
             }()
             var label = s.label
             if names[label, default: 0] > 1, let t = s.tty { label += " ·" + t.suffix(2) }
+            let logo = projectLogo(s.cwd)
+            if !logo.isEmpty { label = logo + " " + label }
             let (sub, kind) = subline(s)
             c.set(name: label, sub: sub, kind: kind, ctx: s.sl.ctx, front: s.id == front?.id)
         }
@@ -892,6 +1001,12 @@ final class Bar: NSObject, NSTouchBarDelegate {
 
     private func jump(_ s: Session) {
         guard let t = s.tab else { NSSound.beep(); return }
+        if !t.rexBlock.isEmpty {
+            rex(["api", "call", "session.focus_block", rexArg(["session_id": t.rexSession, "block_id": t.rexBlock])])
+            NSRunningApplication.runningApplications(withBundleIdentifier: REX_ID).first?.activate()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.tick(force: true) }
+            return
+        }
         osa("""
             tell application "Terminal"
               set w to window id \(t.wid)
@@ -924,6 +1039,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
 
     private func newTab(_ cmd: String, _ cwd: String) {
         guard let f = store.front else { return }
+        if rexNewTab(cmd, cwd) { return }
         let line = "cd \(shq(cwd)) && \(cmd)"
         keys(f) { key(17, .maskCommand) }   // ⌘T
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
@@ -932,7 +1048,18 @@ final class Bar: NSObject, NSTouchBarDelegate {
         mode = .main
     }
 
+    // In Rex: a new tab in the front session runs `cmd` in your shell, which stays open after it
+    private func rexNewTab(_ cmd: String, _ cwd: String) -> Bool {
+        guard store.rexFront, let f = store.frontRex else { return false }
+        let sh = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        rex(["run", "-s", f.session, "-c", cwd, "--shell=none", "--", sh, "-lic", "\(cmd); exec \(shq(sh)) -l"])
+        mode = .main
+        return true
+    }
+
     private func newWindow(_ cmd: String, _ cwd: String) {
+        if rexNewTab(cmd, cwd) { return }
+        if store.rexFront { NSSound.beep(); return }   // don't open Terminal from Rex
         osa("tell application \"Terminal\"\ndo script \"\(asq("cd \(shq(cwd)) && \(cmd)"))\"\nactivate\nend tell")
         mode = .main
     }
