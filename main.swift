@@ -1174,11 +1174,12 @@ func renderDemo(approve: Bool) -> Data {
     func chip(_ n: String, _ sub: String, _ kind: Int, _ ctx: Double, front: Bool = false) -> ChipView {
         let c = ChipView(frame: .zero); c.set(name: n, sub: sub, kind: kind, ctx: ctx, front: front); c.phase = 8; return c
     }
+    // Example project logos (plain shapes, so any Mac draws them); "research" has none
     let chips = approve
-        ? [chip("docs", "approve Edit: README.md", 2, 62, front: true), chip("api-refactor", "1:42 Bash · npm test", 1, 38),
-           chip("bugfix", "done 3m · cache 52m", 3, 21), chip("research", "idle 14m · cache 41m", 0, 84)]
-        : [chip("api-refactor", "1:42 Bash · npm test", 1, 38, front: true), chip("docs", "approve Edit: README.md", 2, 62),
-           chip("bugfix", "done 3m · cache 52m", 3, 21), chip("research", "idle 14m · cache 41m", 0, 84)]
+        ? [chip("◆ docs", "approve Edit: README.md", 2, 62, front: true), chip("● api-refactor", "1:42 Bash · npm test", 1, 38),
+           chip("▲ bugfix", "done 3m · cache 52m", 3, 21), chip("research", "idle 14m · cache 41m", 0, 84)]
+        : [chip("● api-refactor", "1:42 Bash · npm test", 1, 38, front: true), chip("◆ docs", "approve Edit: README.md", 2, 62),
+           chip("▲ bugfix", "done 3m · cache 52m", 3, 21), chip("research", "idle 14m · cache 41m", 0, 84)]
     let left: [NSView] = [usage, Pill("2", symbol: "bell.badge.fill", tint: C_WAIT)]
     let right: [NSView] = (approve
         ? [Pill("Allow", symbol: "checkmark", tint: NSColor.systemGreen.withAlphaComponent(0.85)),
