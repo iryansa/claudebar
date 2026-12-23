@@ -1,10 +1,10 @@
 ClaudeBar: Touch Bar for Claude Code
 =====================================
 
-Shows your Claude Code sessions on the Touch Bar while a Claude tab is in front in Terminal.app or Rex: what each one is doing, which ones need you, context %, 5h/7d usage, and quick controls (jump to a tab, stop, mode, Allow/Deny, slash commands, new Claude tab). Other tabs keep the normal Touch Bar.
+Shows your Claude Code sessions on the Touch Bar while a Claude or Codex tab is in front in Terminal.app or Rex: what each one is doing, which ones need you, context %, 5h/7d usage, and quick controls (jump to a tab, stop, mode, Allow/Deny, slash commands, new Claude tab). Other tabs keep the normal Touch Bar.
 
 Needs: a MacBook Pro with a Touch Bar, macOS 13 (Ventura) or newer, Claude Code, and Terminal.app or Rex (iTerm and others are not supported).
-Privacy: it only reads files Claude Code already writes in ~/.claude. No network access.
+Privacy: it only reads files Claude Code and Codex already write (~/.claude, ~/.codex). No network access.
 
 INSTALL
 1. Unzip and move ClaudeBar.app to your Applications folder.
@@ -24,6 +24,7 @@ TIPS
 - Project logos: if ~/.config/projects/projects.json gives a folder a logo, that session's chip shows it.
 - The colored mode button (auto / plan / accept edits / manual) shows the current permission mode; tap it to cycle (same as Shift+Tab).
 - Stop needs two taps while Claude is working.
+- Codex sessions show as chips marked ›_ after their first message. They are read-only: tap to jump, hold for details.
 - ⌘ page: slash commands (incl. /exit) are typed for you; press Return yourself. It also has Hide, and "Quit bar" (quits ClaudeBar itself, needs two taps).
 
 UNINSTALL
