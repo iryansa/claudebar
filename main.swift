@@ -1,5 +1,5 @@
-// ClaudeBar: Touch Bar for Claude Code sessions in Terminal.app and Rex.
-// Shows only while the front tab runs Claude; other tabs keep the normal bar.
+// ClaudeBar: Touch Bar for Claude Code sessions in Terminal.app and Rex. Codex sessions show too (read-only).
+// Shows only while the front tab runs Claude or Codex; other tabs keep the normal bar.
 // Insights only read files; controls type keys into the front tab after checking its tty.
 import AppKit
 import Darwin
@@ -96,6 +96,33 @@ func ttyOf(_ pid: pid_t) -> String? {
     return n == "??" ? nil : "/dev/" + n
 }
 
+// False when the process is suspended or in the background of its terminal
+func inForeground(_ pid: pid_t) -> Bool {
+    var info = proc_bsdinfo()
+    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+    return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.e_tpgid == info.pbi_pgid
+}
+
+// Pids of every running `codex`: the ones in tabs and the background server they share
+func codexPids() -> [pid_t] {
+    var pids = [pid_t](repeating: 0, count: 8192), name = [CChar](repeating: 0, count: 64)
+    let n = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+    return pids.prefix(Int(max(0, n))).filter { proc_name($0, &name, 64) > 0 && String(cString: name) == "codex" }
+}
+// Codex session files a process has open
+func openRollouts(_ pid: pid_t) -> [String] {
+    var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: 4096)
+    let n = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * MemoryLayout<proc_fdinfo>.stride))
+    return fds.prefix(Int(max(0, n)) / MemoryLayout<proc_fdinfo>.stride).compactMap { fd in
+        var v = vnode_fdinfowithpath()
+        let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
+        guard fd.proc_fdtype == UInt32(PROX_FDTYPE_VNODE),
+              proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &v, size) == size else { return nil }
+        let p = withUnsafeBytes(of: &v.pvip.vip_path) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
+        return p.contains("/sessions/") && p.contains("/rollout-") && p.hasSuffix(".jsonl") ? p : nil
+    }
+}
+
 @discardableResult
 func osa(_ src: String) -> String? {
     var err: NSDictionary?
@@ -149,9 +176,28 @@ func summarize(_ name: String, _ inp: [String: Any]) -> String {
     return d.isEmpty ? n : "\(n) · \(d)"
 }
 
+// How well a Codex tab title ("⠋ fix login | api") fits a session: name length, then project. nil: not this one
+func titleRank(_ title: String, _ name: String, _ cwd: String) -> (Int, Int)? {
+    var rest = title, project = 0
+    let last = title.components(separatedBy: " | ").last ?? ""
+    let bare = String(last.drop { $0 == " " || ("\u{2800}"..."\u{28FF}").contains($0) })   // without the spinner
+    if !bare.isEmpty, cwd.components(separatedBy: "/").contains(bare) { rest.removeLast(last.count); project = 1 }
+    // Codex cuts names in the title to 48 characters
+    return !name.isEmpty && rest.contains(name.prefix(45)) ? (name.count, project) : nil
+}
+
+// Same for a Codex tool call, e.g. "Shell · git status"
+func summarizeCodex(_ p: [String: Any]) -> String {
+    let name = p["name"] as? String ?? "tool"
+    let a = (p["arguments"] as? String).flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
+    guard let c = a?["cmd"] ?? a?["command"],
+          let cmd = c as? String ?? (c as? [String])?.last, let line = cmd.split(separator: "\n").first else { return name }
+    return "Shell · \(line)"
+}
+
 // MARK: - Model
 
-struct Tab { let wid: Int; let windex: Int; let index: Int; var rexSession = "", rexWindow = "", rexBlock = "" }
+struct Tab { let wid: Int; let windex: Int; let index: Int; var rexSession = "", rexWindow = "", rexBlock = "", title = "" }
 
 struct Tail {                // facts from the end of a transcript
     var mode = ""            // permission mode
@@ -162,6 +208,7 @@ struct Tail {                // facts from the end of a transcript
     var toolOpen = false     // a tool call is still running
     var agents = 0           // subagents still running
     var turnOut = 0          // output tokens since the last prompt
+    var turnOpen = false     // Codex: a turn is running
 }
 
 struct SL {                  // statusline snapshot
@@ -174,6 +221,7 @@ struct SL {                  // statusline snapshot
 
 final class Session {
     let pid: pid_t, id: String
+    var codex = false
     var name = "", cwd = "", status = "idle", waitingFor = ""
     var statusAt = Date()
     var tty: String?
@@ -199,7 +247,10 @@ final class Store {
     var sessions: [String: Session] = [:]
     var tabs: [String: Tab] = [:]          // tty -> tab
     var frontTTY: String?
-    var usage = SL()
+    var usage = SL(), codexUsage = SL()
+    private var codexTTYs = Set<String>()
+    private var rolloutMeta: [String: (id: String, cwd: String)?] = [:]      // nil: not a session in a tab
+    private var codexNames: [String: (Date, [String: String])] = [:]         // Codex home -> session names
     private let iso: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
     }()
@@ -232,7 +283,8 @@ final class Store {
     private var rexTTYs: [String: String] = [:]       // Rex block -> tty (fixed for the pane's life)
     var front: Session? {
         guard let t = frontTTY else { return nil }
-        return sessions.values.first { $0.tty == t }
+        let on = sessions.values.filter { $0.tty == t }   // two when one is suspended
+        return on.first { on.count == 1 || inForeground($0.pid) }
     }
 
     private func run(_ s: NSAppleScript) -> String? {
@@ -280,6 +332,19 @@ final class Store {
                 guard p.count == 4, let w = Int(p[0]), let wi = Int(p[1]), let ti = Int(p[2]) else { continue }
                 m[p[3]] = Tab(wid: w, windex: wi, index: ti)
             }
+        }
+        // Titles take a slow call per tab, so only Codex tabs get one
+        let codex = codexTTYs.filter { m[$0] != nil }, inRex = codex.filter { !m[$0]!.rexBlock.isEmpty }
+        let blocks = inRex.map { m[$0]!.rexBlock }
+        var titles = [String?](repeating: nil, count: blocks.count)
+        titles.withUnsafeMutableBufferPointer { out in
+            DispatchQueue.concurrentPerform(iterations: blocks.count) {
+                out[$0] = rexJSON(["block", "call", "-b", blocks[$0], "title", "{}"])?["title"] as? String
+            }
+        }
+        for (t, title) in zip(inRex, titles) { m[t]!.title = title ?? tabs[t]?.title ?? "" }
+        for t in codex.subtracting(inRex) {
+            m[t]!.title = osa("tell application \"Terminal\" to return custom title of tab \(m[t]!.index) of window id \(m[t]!.wid)") ?? tabs[t]?.title ?? ""
         }
         tabs = m
     }
@@ -356,10 +421,132 @@ final class Store {
             sessions[sid] = s
             live.insert(sid)
         }
+        live.formUnion(loadCodex())
         sessions = sessions.filter { live.contains($0.key) }
-        if let u = sessions.values.map({ $0.sl }).filter({ $0.five != nil }).max(by: { $0.mtime < $1.mtime }),
+        if let u = sessions.values.filter({ $0.codex }).map({ $0.sl }).max(by: { $0.mtime < $1.mtime }),
+           u.mtime >= codexUsage.mtime { codexUsage = u }
+        if let u = sessions.values.filter({ !$0.codex }).map({ $0.sl }).filter({ $0.five != nil }).max(by: { $0.mtime < $1.mtime }),
            u.mtime >= usage.mtime { usage = u }
     }
+
+    // MARK: Codex (read-only)
+
+    // A tab's Codex usually runs its session in a shared background server, and nothing on disk says
+    // which tab it belongs to. The tab title has the session's name, so match on that.
+    private func loadCodex() -> Set<String> {
+        let pids = codexPids().map { ($0, ttyOf($0)) }
+        let tabbed = pids.compactMap { p, t in t.map { (pid: p, tty: $0) } }
+        codexTTYs = Set(tabbed.map { $0.tty })
+        guard !tabbed.isEmpty else { return [] }
+        let shared = pids.filter { $0.1 == nil }.flatMap { openRollouts($0.0) }
+        var live = Set<String>()
+        for (pid, tty) in tabbed {
+            let title = tabs[tty]?.title ?? "", own = openRollouts(pid)
+            let pool = (own.isEmpty ? shared : own).sorted().compactMap { path -> (path: String, id: String, cwd: String, name: String)? in
+                guard let m = meta(path), !live.contains(m.id) else { return nil }
+                return (path, m.id, m.cwd, codexName(path, m.id))
+            }
+            let was = sessions.values.first { $0.pid == pid && $0.codex }
+            let named = pool.compactMap { r in titleRank(title, r.name, r.cwd).map { (r: r, rank: ($0.0, $0.1, r.id == was?.id ? 1 : 0)) } }
+                .max { $0.rank < $1.rank }?.r
+            // Titles are read every 2 s, so right after a rename the old session is still the right one
+            let stale = title.isEmpty || codexNames.values.contains { Date().timeIntervalSince($0.0) < 3 }
+            guard let r = named ?? (stale ? pool.first { $0.id == was?.id } : nil) ?? (own.isEmpty ? nil : pool.last) else { continue }
+            let s = was?.id == r.id ? was! : Session(pid: pid, id: r.id)
+            s.codex = true; s.tty = tty; s.tab = tabs[tty]; s.cwd = r.cwd
+            s.name = r.name.isEmpty ? "codex" : r.name
+            loadCodexTail(s, r.path)
+            // Approvals are never written to the session file, only shown in the title
+            let asks = title.contains("] Action Required")
+            s.status = asks ? "waiting" : s.tail.turnOpen ? "busy" : "idle"
+            s.waitingFor = asks && s.tail.toolOpen ? "needs you: " + s.tail.tool : ""
+            if s !== was { s.seenAt = s.statusAt }
+            sessions[r.id] = s
+            live.insert(r.id)
+        }
+        return live
+    }
+
+    // Id and folder from a session file's first line; nil for subagents and `codex exec`
+    private func meta(_ path: String) -> (id: String, cwd: String)? {
+        if let m = rolloutMeta[path] { return m }
+        guard let fh = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? fh.close() }
+        guard let d = try? fh.read(upToCount: 1_048_576), let end = d.firstIndex(of: UInt8(ascii: "\n")),
+              let p = ((try? JSONSerialization.jsonObject(with: d[..<end])) as? [String: Any])?["payload"] as? [String: Any],
+              let id = p["id"] as? String else { return nil }
+        let skip = p["parent_thread_id"] is String || p["source"] as? String == "exec" || p["source"] is [String: Any]
+        let m = skip ? nil : (id: id, cwd: p["cwd"] as? String ?? HOME)
+        rolloutMeta[path] = m
+        return m
+    }
+
+    // Session names are appended to session_index.jsonl in the Codex home; the last one wins
+    private func codexName(_ path: String, _ id: String) -> String {
+        guard let r = path.range(of: "/sessions/", options: .backwards) else { return "" }
+        let index: String = path[..<r.lowerBound] + "/session_index.jsonl"
+        guard let m = (try? FileManager.default.attributesOfItem(atPath: index))?[.modificationDate] as? Date else { return "" }
+        if codexNames[index]?.0 != m {
+            var names: [String: String] = [:]
+            for l in (FileManager.default.contents(atPath: index) ?? Data()).split(separator: UInt8(ascii: "\n")) {
+                guard let o = (try? JSONSerialization.jsonObject(with: l)) as? [String: Any], let i = o["id"] as? String else { continue }
+                names[i] = (o["thread_name"] as? String ?? "").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            }
+            codexNames[index] = (m, names)
+        }
+        return codexNames[index]?.1[id] ?? ""
+    }
+
+    private func loadCodexTail(_ s: Session, _ path: String) {
+        guard let rows = newRows(s, path) else { return }
+        func date(_ o: [String: Any]?) -> Date { (o?["timestamp"] as? String).flatMap { iso.date(from: $0) } ?? Date() }
+        var t = s.tail, x = s.sl, open: [(id: String, sum: String)] = []
+        t.turnOut = 0
+        // No start or end in the part we read: a long turn is still running
+        if !t.turnOpen { t.turnOpen = true; s.statusAt = date(rows.first) }
+        for o in rows {
+            let p = o["payload"] as? [String: Any] ?? [:]
+            switch p["type"] as? String ?? o["type"] as? String ?? "" {
+            case "task_started": t.turnOpen = true; s.statusAt = date(o); t.turnOut = 0; open = []
+            case "task_complete", "turn_aborted": t.turnOpen = false; s.statusAt = date(o); open = []
+            case "turn_context":
+                x.model = p["model"] as? String ?? x.model
+                x.effort = p["effort"] as? String ?? ""
+                t.mode = p["approval_policy"] as? String ?? t.mode
+            case "user_message": t.lastPrompt = p["message"] as? String ?? t.lastPrompt
+            case "item_completed":
+                guard let i = p["item"] as? [String: Any], i["type"] as? String == "UserMessage" else { break }
+                t.lastPrompt = (i["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: " ")
+            case "function_call", "custom_tool_call":
+                open.append((p["call_id"] as? String ?? "", summarizeCodex(p)))
+            case "function_call_output", "custom_tool_call_output":
+                open.removeAll { $0.id == p["call_id"] as? String }
+            case "token_count":
+                let info = p["info"] as? [String: Any], last = info?["last_token_usage"] as? [String: Any]
+                t.turnOut += Int(num(last?["output_tokens"]) ?? 0)
+                if let used = num(last?["total_tokens"]), let size = num(info?["model_context_window"]), size > 12_000 {
+                    x.ctxSize = Int(size)
+                    x.ctx = min(100, max(0, used - 12_000) / (size - 12_000) * 100)   // same formula as Codex's own %
+                }
+                // Other ids are limits for one model, not the plan
+                guard let rl = p["rate_limits"] as? [String: Any], rl["limit_id"] as? String ?? "codex" == "codex" else { break }
+                x.mtime = date(o)
+                for w in ["primary", "secondary"].compactMap({ rl[$0] as? [String: Any] }) {
+                    switch num(w["window_minutes"]) {
+                    case 300: x.five = num(w["used_percent"]); x.fiveReset = num(w["resets_at"])
+                    case 10080: x.seven = num(w["used_percent"]); x.sevenReset = num(w["resets_at"])
+                    default: break
+                    }
+                }
+            default: break
+            }
+        }
+        t.toolOpen = !open.isEmpty
+        if let l = open.last { t.tool = l.sum }
+        s.tail = t; s.sl = x
+    }
+
+    // MARK: Claude files
 
     // Newest rate limits from any saved statusline (used before a live one refreshes)
     func loadUsageFallback() {
@@ -399,30 +586,18 @@ final class Store {
         s.sl = x
     }
 
-    // Reads only the last 256 KB, and only when the transcript grew
     private func loadTail(_ s: Session) {
         var path = s.sl.transcript
         if path.isEmpty {
             let slug = String(s.cwd.map { $0.isLetter || $0.isNumber ? $0 : "-" })
             path = HOME + "/.claude/projects/" + slug + "/" + s.id + ".jsonl"
         }
-        guard let fh = FileHandle(forReadingAtPath: path) else { return }
-        defer { try? fh.close() }
-        let size = (try? fh.seekToEnd()) ?? 0
-        guard size != s.tailSize else { return }
-        s.tailSize = size
-        let start: UInt64 = size > 262_144 ? size - 262_144 : 0
-        try? fh.seek(toOffset: start)
-        guard let data = try? fh.readToEnd() else { return }
-
+        guard let rows = newRows(s, path) else { return }
         var t = Tail()
         var open: [String] = [], openSum: [String: String] = [:], agents = Set<String>()
         var outByMsg: [String: Int] = [:]
-        var lines = data.split(separator: UInt8(ascii: "\n"))
-        if start > 0, !lines.isEmpty { lines.removeFirst() }
-        for l in lines {
-            guard let o = (try? JSONSerialization.jsonObject(with: Data(l))) as? [String: Any],
-                  let type = o["type"] as? String, o["isSidechain"] as? Bool != true else { continue }
+        for o in rows {
+            guard let type = o["type"] as? String, o["isSidechain"] as? Bool != true else { continue }
             switch type {
             case "permission-mode": t.mode = o["permissionMode"] as? String ?? t.mode
             case "custom-title": t.title = o["customTitle"] as? String ?? t.title
@@ -454,8 +629,22 @@ final class Store {
         if let id = open.last(where: { openSum[$0] != nil }) { t.toolOpen = true; t.tool = openSum[id]! }
         t.agents = agents.count
         t.turnOut = outByMsg.values.reduce(0, +)
-        _ = iso
         s.tail = t
+    }
+
+    // Rows from the last 256 KB of a session file, or nil when it hasn't grown
+    private func newRows(_ s: Session, _ path: String) -> [[String: Any]]? {
+        guard let fh = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? fh.close() }
+        let size = (try? fh.seekToEnd()) ?? 0
+        guard size != s.tailSize else { return nil }
+        s.tailSize = size
+        let start: UInt64 = size > 262_144 ? size - 262_144 : 0
+        try? fh.seek(toOffset: start)
+        guard let data = try? fh.readToEnd() else { return nil }
+        var lines = data.split(separator: UInt8(ascii: "\n"))
+        if start > 0, !lines.isEmpty { lines.removeFirst() }
+        return lines.compactMap { (try? JSONSerialization.jsonObject(with: Data($0))) as? [String: Any] }
     }
 }
 
@@ -809,7 +998,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
         let front = tf ? store.front : nil
         if let f = front {
             f.seenAt = Date()
-            if screenDue || tickN % 2 == 0 { store.pollScreenMode(f); screenDue = false }
+            if !f.codex, screenDue || tickN % 2 == 0 { store.pollScreenMode(f); screenDue = false }
         }
         var want = front != nil && hiddenFor != store.frontTTY
         missCount = want ? 0 : missCount + 1
@@ -860,7 +1049,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
     }
 
     private func update(_ front: Session?) {
-        usageView.set(store.usage)
+        usageView.set(front?.codex == true ? store.codexUsage : store.usage)
         guard mode == .main else { if case .details(let id) = mode, store.sessions[id] == nil { mode = .main }; return }
 
         // chips
@@ -878,6 +1067,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
             if names[label, default: 0] > 1, let t = s.tty { label += " ·" + t.suffix(2) }
             let logo = projectLogo(s.cwd)
             if !logo.isEmpty { label = logo + " " + label }
+            if s.codex { label = "›_ " + label }
             let (sub, kind) = subline(s)
             c.set(name: label, sub: sub, kind: kind, ctx: s.sl.ctx, front: s.id == front?.id)
         }
@@ -906,6 +1096,11 @@ final class Bar: NSObject, NSTouchBarDelegate {
 
     private func buildControls(_ f: Session) {
         var v: [NSView] = []
+        // The other buttons send Claude's keys and commands, so Codex only gets the Hide / Quit page
+        if f.codex {
+            ctrlStack.setViews([Pill("", symbol: "ellipsis") { [weak self] in self?.mode = .commands }], in: .leading)
+            return
+        }
         if f.approve {
             v.append(Pill("Allow", symbol: "checkmark", tint: NSColor.systemGreen.withAlphaComponent(0.85)) { [weak self] in
                 self?.keys(f) { typeText("1") } })
@@ -942,7 +1137,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
             root.setViews([usageView, attention, chipStrip, ctrlStack], in: .leading)
         case .commands:
             let st = Strip()
-            let cmds = ["/compact", "/context", "/usage", "/model", "/rename ", "/clear", "/resume", "/rewind", "/exit"]
+            let cmds = store.front?.codex == true ? [] : ["/compact", "/context", "/usage", "/model", "/rename ", "/clear", "/resume", "/rewind", "/exit"]
             st.setViews(cmds.map { c in Pill(c.trimmingCharacters(in: .whitespaces)) { [weak self] in self?.typeCommand(c) } })
             let hide = Pill("Hide", symbol: "eye.slash") { [weak self] in self?.hide() }
             // Quits ClaudeBar itself (not Claude), so it is labelled and needs a second tap
@@ -1034,7 +1229,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
     }
 
     private func typeCommand(_ c: String) {
-        guard let f = store.front, !f.waiting else { NSSound.beep(); return }
+        guard let f = store.front, !f.codex, !f.waiting else { NSSound.beep(); return }
         keys(f) { typeText(c) }   // no Return: you confirm on the keyboard
         mode = .main
     }
@@ -1068,7 +1263,7 @@ final class Bar: NSObject, NSTouchBarDelegate {
 
     private func copyResume(_ s: Session) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("cd \(shq(s.cwd)) && claude --resume \(s.id)", forType: .string)
+        NSPasteboard.general.setString("cd \(shq(s.cwd)) && \(s.codex ? "codex resume" : "claude --resume") \(s.id)", forType: .string)
         mode = .main
     }
 

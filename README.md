@@ -4,7 +4,7 @@
 
 **Live insights and controls for your Claude Code sessions, right on the MacBook Touch Bar.**
 
-If you run several Claude Code sessions across Terminal or [Rex](https://www.superlogical.com/rex) tabs and windows, ClaudeBar shows you at a glance which ones are working, which ones need you, and how much of your usage is left. Each control is one tap. It appears only while the tab in front is running Claude; every other tab keeps the app's normal Touch Bar.
+If you run several Claude Code sessions across Terminal or [Rex](https://www.superlogical.com/rex) tabs and windows, ClaudeBar shows you at a glance which ones are working, which ones need you, and how much of your usage is left. Each control is one tap. It appears only while the tab in front is running Claude or Codex; every other tab keeps the app's normal Touch Bar.
 
 <p align="center"><img src="docs/touchbar.png" alt="ClaudeBar on the Touch Bar: usage gauge, attention badge, session chips, and controls" width="100%"></p>
 
@@ -24,6 +24,12 @@ If you run several Claude Code sessions across Terminal or [Rex](https://www.sup
 - **Details page.** Tap your current chip, or hold any chip.
   - Shows: title, model + effort, context %, prompt-cache time left, mode, turn time + tokens, running subagents, lines changed, API time, approximate cost, last prompt, folder.
   - Buttons: copy resume command, open folder, go to tab.
+
+**Codex (read-only)**
+- [Codex CLI](https://github.com/openai/codex) sessions get chips too, marked `›_`: working / needs you / done, current command and context ring. Tap to jump, hold for details (model, context, last prompt).
+- While a Codex tab is in front, the usage gauge shows Codex's 5h/7d limits (when your plan reports them).
+- A chip appears after the first message. Allow/Deny, Stop, mode and commands are Claude-only for now.
+- Tabs are matched by title, so keep `thread-name` and `activity` in Codex's terminal title (both are on by default).
 
 **Controls** (they only act on the session in the front tab, after checking it's really that tab)
 
@@ -77,11 +83,12 @@ This builds `~/Applications/ClaudeBar.app` and starts it. `build.sh` signs it wi
 
 ## Privacy and how it works
 
-ClaudeBar makes no network calls. It only reads what Claude Code already writes, plus your terminal tabs:
+ClaudeBar makes no network calls. It only reads what Claude Code and Codex already write, plus your terminal tabs:
 
 - `~/.claude/sessions/<pid>.json`: each session's name, folder and status (`busy` / `idle` / `waiting`, plus what it's waiting for)
 - `~/.claude/touchbar/sl/<sessionId>.json`: a copy of the statusline JSON (context, usage, model, cost, cache), saved by the statusline wrapper. Old files are pruned after 3 days
 - The last 256 KB of each session's transcript, read only when it grows (current tool, subagents, title, last prompt)
+- Codex: which session files (`~/.codex/sessions/…/rollout-*.jsonl`) running `codex` processes have open, the first line (id and folder) and last 256 KB of each, session names from `session_index.jsonl`, and the titles of Codex tabs
 - Terminal tabs via AppleScript: which tab is in front, each tab's tty (matched to each session's process), and the front tab's visible text to read the live mode
 - Rex tabs via the `rex` command that comes with Rex: the same three things, plus focusing a tab when you jump to it and opening a new tab
 
